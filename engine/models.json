@@ -1,0 +1,9 @@
+[
+ {"slug": "claude", "label": "Claude Fable 5.2", "id": "anthropic/claude-fable-5.2", "provider": "anthropic", "in": 8.0, "out": 40.0, "catalog_max": 128000, "color": "#D97757", "limit_tower": 64000, "limit_strike": 32000},
+ {"slug": "gpt", "label": "GPT-6.3 Astra", "id": "openai/gpt-6.3-astra", "provider": "openai", "in": 8.0, "out": 40.0, "catalog_max": 128000, "color": "#10A37F", "limit_tower": 64000, "limit_strike": 32000},
+ {"slug": "gemini", "label": "Gemini 4 Carbon", "id": "google/gemini-4-carbon", "provider": "google-vertex", "in": 4.0, "out": 20.0, "catalog_max": 943718, "color": "#4285F4", "limit_tower": 64000, "limit_strike": 32000},
+ {"slug": "grok", "label": "Grok 4.7", "id": "x-ai/grok-4.7", "provider": "xai", "in": 2.0, "out": 6.0, "catalog_max": 450000, "worst_out": 120000, "color": "#E5E5E5", "limit_tower": 64000, "limit_strike": 32000},
+ {"slug": "qwen", "label": "Qwen4 Max", "id": "qwen/qwen4-max", "provider": "alibaba", "in": 1.425, "out": 4.275, "catalog_max": 131072, "color": "#7C5CFF", "limit_tower": 64000, "limit_strike": 32000},
+ {"slug": "kimi", "label": "Kimi K3.1 Pro", "id": "moonshotai/kimi-k3.1-pro", "provider": "moonshotai", "in": 2.0, "out": 10.0, "catalog_max": 943718, "color": "#F5C518", "limit_tower": 64000, "limit_strike": 32000},
+ {"slug": "deepseek", "label": "DeepSeek V4.1", "id": "deepseek/deepseek-v4.1-flash-1017", "provider": "deepinfra", "in": 0.098, "out": 0.3, "catalog_max": 393216, "color": "#4D6BFE", "limit_tower": 64000, "limit_strike": 32000}
+]
