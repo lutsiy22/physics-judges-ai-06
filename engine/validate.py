@@ -144,7 +144,7 @@ def clean(spec):
     return dict(nodes=[[float(v) + 0.0 for v in N[i]] for i in o], members=sorted(sorted((new[i], new[j])) for i, j in spec['members']), roof=sorted(new[i] for i in spec['roof']))
 
 
-S = dict(zmin=0.80, zmax=1.60, tol=0.015, levels=60)
+S = dict(zmin=1.20, zmax=1.60, tol=0.015, levels=60)
 def width_at(tower, z, direction):
     """Края башни на высоте z, если смотреть вслед шару: оси крайних реек, пересекающих эту высоту (м, вправо — плюс)."""
     a = math.radians(direction); rx, ry = math.cos(a), -math.sin(a); u = []
@@ -162,12 +162,17 @@ def validate_strike(d, tower):
     """Ошибки удара (их получает модель). tower=None — без проверки попадания."""
     if not isinstance(d, dict): return ['The answer must be a JSON object.']
     err = []; z, a, s = (_num(d, k, err) for k in ('height', 'direction', 'offset'))
-    if z is not None and not S['zmin'] - 1e-9 <= z <= S['zmax'] + 1e-9: err.append(f'"height" is {z:g} m (allowed 0.80 to 1.60 m).')
+    if z is not None and not S['zmin'] - 1e-9 <= z <= S['zmax'] + 1e-9: err.append(f'"height" is {z:g} m (allowed 1.20 to 1.60 m).')
     if a is not None and not 0 <= a <= 360: err.append(f'"direction" is {a:g} degrees (allowed 0 to 360).')
     if not err and tower:
         lo, hi = width_at(tower, z, a)
         if not lo - S['tol'] <= s <= hi + S['tol']: err.append(f'"offset" is {s:g} m, so the ball is not aimed at the tower. At height {z:g} m and direction {a:g} degrees the tower reaches from {lo:.3f} to {hi:.3f} m.')
     return err
+def same_strike(new, old, tower):
+    """Переигровка: новая точка должна отличаться хотя бы одним — высотой от 5 см, сдвигом от 5 см или направлением от 10°. → список ошибок."""
+    o = old['offset'] if old['offset'] is not None else sum(width_at(tower, old['height'], old['direction'])) / 2; a = abs(new['direction'] - old['direction']) % 360; e = 1e-6
+    if abs(new['height'] - old['height']) >= 0.05 - e or abs(new['offset'] - o) >= 0.05 - e or min(a, 360 - a) >= 10 - e: return []
+    return ['The new strike is too close to your first one. Change "height" by at least 0.05 m, "offset" by at least 0.05 m, or "direction" by at least 10 degrees.']
 def words(t): return len(str(t).split())
 def forecast(d):
     """Прогноз и причина. На зачёт не влияют: негодные просто записываем как несданные."""

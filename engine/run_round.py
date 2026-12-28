@@ -1,11 +1,12 @@
 """Запросы к моделям через OpenRouter (выпуск 06, дуэль).
 python run_round.py --dry-run            — моделям ничего не отправляет: цены, прогноз и худший случай по кругам, примеры заданий
 python run_round.py towers|quarter|semi|final --check   — хватит ли денег на круг; запросов к моделям нет
+python run_round.py quarter_rematch|semi_rematch|final_rematch --check|--go — переигровка дуэлей, где обе башни выдержали все 60 ступеней
 python run_round.py towers|quarter|semi|final --go      — платный круг. Без --go не запускается. Прерванный круг продолжается с того же места.
 Порядок: towers → draw.json (жребий, можно и раньше) → quarter → simulate.py quarter → semi → simulate.py semi → final → simulate.py final.
-Деньги: круг начинается, только если остатка до CAP ($30) и баланса OpenRouter хватает на худший случай ВСЕГО круга. Правила сбоев — в RULES.md."""
+Деньги: круг начинается, только если остатка до CAP ($30) и баланса OpenRouter хватает на худший случай ВСЕГО круга вместе с возможной переигровкой. Правила сбоев — в RULES.md."""
 import http.client, json, os, sys, time, urllib.error, urllib.request
-from validate import R, clean, extract_json, forecast, stats, validate, validate_strike, weak_spot
+from validate import R, clean, extract_json, forecast, stats, validate, validate_strike, same_strike, weak_spot, width_at
 from bracket import BLOCK, STAGES, draw, pairs
 
 HERE = os.path.dirname(os.path.abspath(__file__)); WORK = os.environ.get('WORK', HERE); CAP = 30.0; MOCK = False   # MOCK включают только пробные запуски
@@ -18,7 +19,10 @@ def save(x, *p):
     with open(W(*p) + '.tmp', 'w', encoding='utf-8', newline='\n') as f: f.write(x if isinstance(x, str) else json.dumps(x, indent=1, ensure_ascii=False))
     os.replace(W(*p) + '.tmp', W(*p))
 MODELS = json.loads(rd('models.json')); LEDGER = W('runs', 'ledger.json')
-DEFAULT = dict(height=1.2, direction=0, offset=None, default=True)                  # запасной удар и удар TEXTBOOK: середина ширины башни
+DEFAULT = dict(height=1.4, direction=0, offset=None, default=True)                  # запасной удар и удар TEXTBOOK: середина ширины башни
+def second_default(old): return dict(DEFAULT, direction=(int((old['direction'] % 360) / 90 + 0.5) + 1) * 90 % 360)      # запасной удар переигровки: середина грани, соседней с той, куда бил первый
+base = lambda stage: stage.replace('_rematch', '')
+REMATCH = [st + '_rematch' for st in STAGES]                                         # переигровка круга: дуэли, где обе башни выдержали все 60 ступеней
 NO_TEXT = '(no complete answer)'
 
 def fill(t, **k):                                                  # .replace, а не .format: в тексте есть фигурные скобки JSON
@@ -27,8 +31,12 @@ def fill(t, **k):                                                  # .replace, �
 def parts(): return dict(strike=rd('part_strike.md').strip(), duel=rd('part_duel.md').strip())
 def limit(m, stage): return m['limit_tower'] if stage == 'towers' else m['limit_strike']
 def prompt_tower(m): return fill(rd('prompt_tower.md'), **parts(), limit=m['limit_tower'], max_nodes=R['max_nodes'], max_members=R['max_members'])
-def prompt_strike(m, tower):
-    q = stats(tower); return fill(rd('prompt_strike.md'), **parts(), limit=m['limit_strike'], sticks=q['sticks'], length=f"{q['length_m']:.2f}", roof_z=f"{q['height_m']:.3f}", blueprint=json.dumps({k: tower[k] for k in ('nodes', 'members', 'roof')}))
+def first_text(old, tower):
+    o = old['offset'] if old['offset'] is not None else sum(width_at(tower, old['height'], old['direction'])) / 2
+    return f"height {old['height']:g} m, direction {old['direction']:g} degrees, offset {o:.3f} m" + (' (the default point, because your answers could not be used)' if old.get('default') else '')
+def prompt_strike(m, tower, old=None):
+    again = '\n\n' + fill(rd('part_rematch.md').strip(), first=first_text(old, tower)) if old else ''
+    q = stats(tower); return fill(rd('prompt_strike.md'), again=again, default_direction=second_default(old)['direction'] if old else 0, **parts(), limit=m['limit_strike'], sticks=q['sticks'], length=f"{q['length_m']:.2f}", roof_z=f"{q['height_m']:.3f}", blueprint=json.dumps({k: tower[k] for k in ('nodes', 'members', 'roof')}))
 
 # ---------------------------------------------------------------- сетка
 def order():
@@ -37,14 +45,17 @@ def tower_of(s): return clean(json.loads(rd('reference', 'textbook.json'))) if s
 def duels(stage):
     res = {st: [d['winner'] for d in json.loads(rw('results', st + '.json'))['duels']] for st in STAGES[:STAGES.index(stage)]}; return pairs(order(), stage, res)
 def jobs(stage):
-    """Кого и о чём спрашиваем: [(модель, чертёж соперника или None)]. TEXTBOOK не спрашиваем; если соперника или своей башни нет — удар не нужен."""
-    if stage == 'towers': return [(m, None) for m in MODELS]
+    """Кого и о чём спрашиваем: [(модель, чертёж соперника или None, первый удар в переигровке или None)]. TEXTBOOK не спрашиваем; если соперника или своей башни нет — удар не нужен."""
+    if stage == 'towers': return [(m, None, None) for m in MODELS]
     if not ex('draw.json'): raise Stop('жребия ещё нет: круг начинается только после draw.json')
     out = []; M = {m['slug']: m for m in MODELS}
     for m in MODELS:
         if not (ex('designs', m['slug'] + '.json') or ex('runs', 'towers', m['slug'], 'NO_TOWER')): raise Stop('круг башен не закончен: ' + m['label'])
+    if stage in REMATCH:
+        if not ex('rematch', base(stage) + '.json'): raise Stop('переигровки нет: сначала simulate.py ' + base(stage))
+        return [(M[x], tower_of(y), json.loads(rw('strikes', base(stage), x + '.json'))) for a, b in json.loads(rw('rematch', base(stage) + '.json'))['pairs'] for x, y in ((a, b), (b, a)) if x != 'textbook']
     for a, b in duels(stage):
-        if a and b and tower_of(a) and tower_of(b): out += [(M[x], tower_of(y)) for x, y in ((a, b), (b, a)) if x != 'textbook']
+        if a and b and tower_of(a) and tower_of(b): out += [(M[x], tower_of(y), None) for x, y in ((a, b), (b, a)) if x != 'textbook']
     return out
 
 def ledger(): return json.load(open(LEDGER, encoding='utf-8')) if os.path.exists(LEDGER) else []
@@ -111,18 +122,23 @@ def call(m, messages, tag, rest, lim):
     return None
 
 def finished(stage, s): return (ex('designs', s + '.json') or ex('runs', 'towers', s, 'NO_TOWER')) if stage == 'towers' else ex('strikes', stage, s + '.json')
-def prompt(stage, m, tower): return prompt_tower(m) if stage == 'towers' else prompt_strike(m, tower)
+def prompt(stage, m, tower, old): return prompt_tower(m) if stage == 'towers' else prompt_strike(m, tower, old)
 def worst_round(stage):
     """Худший случай остатка круга: каждая модель тратит обе попытки до потолка. Уже полученные ответы не считаем."""
     out = {}
-    for m, t in jobs(stage):
+    for m, t, old in jobs(stage):
         if finished(stage, m['slug']): continue
-        n = len(prompt(stage, m, t)); lim = limit(m, stage); have = [ex('runs', stage, m['slug'], f'response_{a}.json') for a in (1, 2)]
+        n = len(prompt(stage, m, t, old)); lim = limit(m, stage); have = [ex('runs', stage, m['slug'], f'response_{a}.json') for a in (1, 2)]
         out[m['slug']] = (0 if have[0] else call_cost(m, n, lim)) + (0 if have[1] else call_cost(m, n + 30000, lim))      # вторая попытка читает и законченный первый ответ со списком ошибок
     return out
+def worst_rematch(stage):
+    """Худший случай возможной переигровки круга: все его дуэли кончились 60 : 60, и каждая модель снова тратит обе попытки до потолка."""
+    if stage not in STAGES: return 0
+    return sum(call_cost(m, n, limit(m, stage)) + call_cost(m, n + 30000, limit(m, stage)) for m, t, _ in jobs(stage) for n in [len(prompt_strike(m, t, DEFAULT))])
+def need(stage): return sum(worst_round(stage).values()) + worst_rematch(stage)
 def gate(stage):
-    w = sum(worst_round(stage).values()); left = CAP - spent(); bal = balance()
-    print(f'круг {stage}: запросов моделям {len(worst_round(stage))}, худший случай ${w:.2f}, потрачено ${spent():.2f}, остаток до ${CAP:.0f} — ${left:.2f}, баланс OpenRouter ${bal:.2f}', flush=True)
+    w = need(stage); left = CAP - spent(); bal = balance()
+    print(f'круг {stage}: запросов моделям {len(worst_round(stage))}, худший случай ${w:.2f}{' вместе с переигровкой' if stage in STAGES else ''}, потрачено ${spent():.2f}, остаток до ${CAP:.0f} — ${left:.2f}, баланс OpenRouter ${bal:.2f}', flush=True)
     if w > left: raise Stop(f'остатка ${left:.2f} не хватает на худший случай круга ${w:.2f}')
     if w > bal: raise Stop(f'баланса OpenRouter ${bal:.2f} не хватает на худший случай круга ${w:.2f}')
 
@@ -131,39 +147,39 @@ def retry(messages, text, cut, errors, lim, what):
     tail = f'This is your one remaining attempt. Your whole answer, including reasoning, is again limited to {lim} tokens. Leave tokens for the answer: stop reasoning in time and end with the {what} as one JSON object in a ```json code block.'
     if cut: return messages + [dict(role='assistant', content=NO_TEXT), dict(role='user', content='Your previous answer reached the token limit before it was finished, so it could not be used. ' + tail)]
     return messages + [dict(role='assistant', content=text or NO_TEXT), dict(role='user', content='Your answer cannot be used:\n- ' + '\n- '.join(errors) + '\n\n' + tail)]
-def check(stage, text, tower):
+def check(stage, text, tower, old=None):
     """→ (данные для записи, ошибки)"""
     try: d = extract_json(text)
     except Exception as e: return None, [f'Could not read a JSON object from your answer ({e}).']
     if stage == 'towers':
         e = validate(d); return (None, e) if e else (dict(name=str(d['name']), explanation=str(d['explanation']), weak_spot=weak_spot(d), tower=clean(d)), [])
-    e = validate_strike(d, tower); return (None, e) if e else (dict(height=float(d['height']), direction=float(d['direction']) % 360, offset=float(d['offset']), default=False, **forecast(d)), [])
+    e = validate_strike(d, tower) or (same_strike(dict(d, direction=float(d['direction']) % 360), old, tower) if old else []); return (None, e) if e else (dict(height=float(d['height']), direction=float(d['direction']) % 360, offset=float(d['offset']), default=False, **forecast(d)), [])
 def run(stage):
     gate(stage); reconcile(); wait = []
-    for m, tower in jobs(stage):
-        s = m['slug']; d = ('runs', stage, s); lim = limit(m, stage); messages = [dict(role='user', content=prompt(stage, m, tower))]
+    for m, tower, old in jobs(stage):
+        s = m['slug']; d = ('runs', stage, s); lim = limit(m, stage); messages = [dict(role='user', content=prompt(stage, m, tower, old))]
         if finished(stage, s): print(m['label'], '— уже есть результат'); continue
         for attempt in (1, 2):
             if ex(*d, f'response_{attempt}.json'): resp = json.loads(rw(*d, f'response_{attempt}.json'))             # круг продолжается после остановки
             else:
-                save(messages, *d, f'request_{attempt}.json'); resp = call(m, messages, f'{stage}/{s}/{attempt}', lambda: sum(worst_round(stage).values()), lim)
+                save(messages, *d, f'request_{attempt}.json'); resp = call(m, messages, f'{stage}/{s}/{attempt}', lambda: need(stage), lim)
                 if resp is None: wait.append(m['label']); break
                 save(resp, *d, f'response_{attempt}.json')
             c = resp['choices'][0]; text = c['message'].get('content') or ''; cut = c.get('finish_reason') == 'length'; save(text, *d, f'answer_{attempt}.md')
-            got, errors = check(stage, text, tower)                                                                   # успела дописать JSON до обрыва — ответ годен
+            got, errors = check(stage, text, tower, old)                                                                   # успела дописать JSON до обрыва — ответ годен
             if not errors:
                 save(got, *(('designs', s + '.json') if stage == 'towers' else ('strikes', stage, s + '.json'))); print(m['label'], 'OK с попытки', attempt, stats(got['tower']) if stage == 'towers' else {k: got[k] for k in ('height', 'direction', 'offset', 'falls_at_level')}, f'потрачено ${spent():.2f}', flush=True); break
             save('\n'.join((['Cut off at the token limit.'] if cut else []) + errors), *d, f'errors_{attempt}.txt'); messages = retry(messages, text, cut, errors, lim, 'tower' if stage == 'towers' else 'strike')
         else:
             if stage == 'towers': save('\n'.join(errors), *d, 'NO_TOWER'); print(m['label'], 'БАШНИ НЕТ —', errors[0], flush=True)
-            else: save(dict(DEFAULT, falls_at_level=None, reason=None), 'strikes', stage, s + '.json'); save('\n'.join(errors), *d, 'DEFAULT_STRIKE'); print(m['label'], 'удара нет, бьём в запасную точку —', errors[0], flush=True)
+            else: save(dict(second_default(old) if old else DEFAULT, falls_at_level=None, reason=None), 'strikes', stage, s + '.json'); save('\n'.join(errors), *d, 'DEFAULT_STRIKE'); print(m['label'], 'удара нет, бьём в запасную точку —', errors[0], flush=True)
     reconcile(0 if MOCK else 60); print(f'потрачено ${spent():.4f}, ledger и ключ сошлись')
     if wait: raise Stop('круг не закончен, провайдер не ответил: ' + ', '.join(wait) + '. Попытки этих моделей целы, повторите команду позже')
     print(f'КРУГ {stage} СОБРАН')
 
 # Прогноз для --dry-run: обычный ответ — от половины лимита до полутора лимитов на модель. На проверку денег не влияет, там только худший случай.
 def dry():
-    t = clean(json.loads(rd('reference', 'textbook.json'))); m0 = MODELS[0]; P = dict(towers=prompt_tower(m0), strike=prompt_strike(m0, t)); big = dict(towers=len(P['towers']), strike=17000)      # с запасом под чертёж из 200 реек
+    t = clean(json.loads(rd('reference', 'textbook.json'))); m0 = MODELS[0]; P = dict(towers=prompt_tower(m0), strike=prompt_strike(m0, t)); big = dict(towers=len(P['towers']), strike=18000)      # с запасом под чертёж из 200 реек
     print('ПРОБНЫЙ ЗАПУСК: запросов к моделям нет. Знаков в заданиях:', {k: len(v) for k, v in P.items()}); F = {}; Q = {}
     for m in MODELS:
         s = m['slug']; i = lambda k: big[k] / 3 * m['in'] / 1e6
@@ -173,15 +189,16 @@ def dry():
     tot = [0, 0, 0]
     for st, k, n in (('towers', 'towers', 7), ('quarter', 'strike', 7), ('semi', 'strike', 4), ('final', 'strike', 2)):
         a = sorted(F[k, m['slug']][0] for m in MODELS); b = sorted(F[k, m['slug']][1] for m in MODELS); w = sorted(Q[k, m['slug']] for m in MODELS); r = (sum(a[:n]), sum(b[-n:]), sum(w[-n:])); tot = [x + y for x, y in zip(tot, r)]
-        print(f'{st:8} запросов до {n}: обычно ${r[0]:.2f}–{r[1]:.2f}, худший случай ${r[2]:.2f}')
+        print(f'{st:8} запросов до {n}: обычно ${r[0]:.2f}–{r[1]:.2f}, худший случай ${r[2]:.2f}' + ('' if st == 'towers' else f', с переигровкой всех дуэлей ${2 * r[2]:.2f}')); tot[2] += 0 if st == 'towers' else r[2]
     print(f'ВСЕГО: обычно ${tot[0]:.2f}–{tot[1]:.2f}, худший случай ${tot[2]:.2f}; лимит ${CAP:.0f}')
-    for k, p in P.items(): save(p, 'примеры', f'задание — {"башня" if k == "towers" else "удар"}.md')
+    P['rematch'] = prompt_strike(m0, t, dict(height=1.2, direction=0.0, offset=0.15)); N = dict(towers='башня', strike='удар', rematch='переигровка')
+    for k, p in P.items(): save(p, 'примеры', f'задание — {N[k]}.md')
 
 if __name__ == '__main__':
     a = sys.argv[1:]
     try:
         if '--dry-run' in a: dry()
-        elif a and a[0] in ['towers'] + STAGES and '--check' in a: gate(a[0]); print('ДЕНЕГ ХВАТАЕТ')
-        elif a and a[0] in ['towers'] + STAGES and '--go' in a: run(a[0])
+        elif a and a[0] in ['towers'] + STAGES + REMATCH and '--check' in a: gate(a[0]); print('ДЕНЕГ ХВАТАЕТ')
+        elif a and a[0] in ['towers'] + STAGES + REMATCH and '--go' in a: run(a[0])
         else: print(__doc__)
     except Stop as e: print('СТОП:', e); sys.exit(2)

@@ -3,7 +3,7 @@ python bracket.py <хеш блока биткоина BLOCK>  — печатае
 Жребий: для каждого участника SHA-256 от строки «хеш_блока:имя»; сортируем по возрастанию — это места 1–8. Дуэли: 1–2, 3–4, 5–6, 7–8, затем победители соседних пар."""
 import hashlib, re, sys
 SLUGS = ['claude', 'deepseek', 'gemini', 'gpt', 'grok', 'kimi', 'qwen', 'textbook']
-BLOCK = 982066                                                                        # номер блока; ставится при фиксации, он же в RULES.md
+BLOCK = 982162                                                                        # номер блока; ставится при фиксации, он же в RULES.md
 STAGES = ['quarter', 'semi', 'final']; MAX = 60
 
 def draw(block_hash):

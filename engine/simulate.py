@@ -12,7 +12,7 @@ KEEP = ('DESIGN', 'DISASTER', 'HIT', 'LEVELS', 'FIX', 'MEAS', 'TAIL', 'TRAJ', 'A
 load = lambda p: json.load(open(p, encoding='utf-8'))
 def env(design, strike, jit, **k):
     e = {a: b for a, b in os.environ.items() if a not in KEEP and not a.startswith('P_')}                                        # чужие настройки в расчёт не попадают
-    return dict(e, DESIGN=design, STRIKE='default' if strike.get('default') else f"{strike['height']!r},{strike['direction']!r},{strike['offset']!r}", JIT=','.join(map(str, jit)), **k)
+    return dict(e, DESIGN=design, STRIKE=f"default,{strike['direction']!r}" if strike.get('default') else f"{strike['height']!r},{strike['direction']!r},{strike['offset']!r}", JIT=','.join(map(str, jit)), **k)
 def level(design, strike, jit, lv, out):
     """Одна ступень. True — башня устояла."""
     if not os.path.exists(out):
@@ -52,6 +52,19 @@ def main(stage, threads=6):
             for h, j in enumerate(JIT): tasks.append((des, k, j, R.W('sim', stage, me, f'run{h + 1}'))); own.append((d, me))
     t0 = time.time(); res = ladders(tasks, threads)
     for (d, me), v in zip(own, res): d['sides'][me].setdefault('runs', []).append(v)
+    again = [d for d in D if 'winner' not in d and all(med(s['runs']) == MAX for s in d['sides'].values())]              # 60 : 60 — одна переигровка новыми ударами по тем же башням
+    if again:
+        rs = stage + '_rematch'; R.save(dict(stage=stage, pairs=[[d['a'], d['b']] for d in again]), 'rematch', stage + '.json')
+        miss = [x for d in again for x in (d['a'], d['b']) if x != 'textbook' and not R.ex('strikes', rs, x + '.json')]
+        if miss: print('60 : 60, НУЖНА ПЕРЕИГРОВКА:', '; '.join(f"{d['a']} — {d['b']}" for d in again), f'. Нет новых ударов: {", ".join(miss)}. Дальше: run_round.py {rs} --go, затем снова simulate.py {stage}'); return
+        T2 = []; O2 = []
+        for d in again:
+            d['rematch'] = True
+            for me, s in d['sides'].items():
+                foe = s['strike_by']; k = R.second_default(s['strike']) if foe == 'textbook' else json.loads(R.rw('strikes', rs, foe + '.json')); s['first'] = dict(strike=s['strike'], runs=s.pop('runs')); s['strike'] = k
+                for h, j in enumerate(JIT): T2.append((R.W('sim', 'towers', me + '.json'), k, j, R.W('sim', rs, me, f'run{h + 1}'))); O2.append((d, me))
+        for (d, me), v in zip(O2, ladders(T2, threads)): d['sides'][me].setdefault('runs', []).append(v)
+        keep = [i for i, (d, _) in enumerate(own) if d not in again]; own = [own[i] for i in keep] + O2; tasks = [tasks[i] for i in keep] + T2       # половинная ступень — новыми ударами
     for d in D:
         if 'winner' in d: continue
         a, b = d['sides'][d['a']], d['sides'][d['b']]; w, why = decide(a, b, order)
@@ -61,6 +74,6 @@ def main(stage, threads=6):
     R.save(dict(stage=stage, duels=D), 'results', stage + '.json')
     for d in D:
         if not d['sides']: print(f"{d['duel']}: {d['a']} — {d['b']}: проходит {d['winner']} ({d['decided_by']})"); continue
-        print(f"{d['duel']}: " + ' против '.join(f"{s['slug']} держит {med(s['runs'])} {s['runs']}" + (f", ступень {d['half_level']}: {'стоит' if sum(s['half']) >= 2 else 'падает'} {s['half']}" if s['half'] else '') + (' [запасной удар]' if s['strike'].get('default') else f" [прогноз {s['strike']['falls_at_level']}]") for s in d['sides'].values()) + f" → {d['winner']} ({d['decided_by']})")
+        print(f"{d['duel']}: " + ' против '.join(f"{s['slug']} держит {med(s['runs'])} {s['runs']}" + (f", ступень {d['half_level']}: {'стоит' if sum(s['half']) >= 2 else 'падает'} {s['half']}" if s['half'] else '') + (' [переигровка]' if d.get('rematch') else '') + (' [запасной удар]' if s['strike'].get('default') else f" [прогноз {s['strike']['falls_at_level']}]") for s in d['sides'].values()) + f" → {d['winner']} ({d['decided_by']})")
     print(f'расчёт {time.time() - t0:.0f} с')
 if __name__ == '__main__': main(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 6)

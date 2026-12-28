@@ -1,5 +1,5 @@
-# ВЫПУСК 06, ДУЭЛЬ. Копия движка 05 (disasters.py); добавлены точка и направление удара, половинные ступени. Физика не менялась.
-# STRIKE="высота,направление,сдвиг" (м, градусы, м) или STRIKE=default — середина ширины башни на 1,2 м, направление 0. JIT="dx,dz,dугол" — сдвиг прицела прогона.
+# ВЫПУСК 06, ДУЭЛЬ. Копия движка 05 (disasters.py); добавлены точка и направление удара, половинные ступени. Физика та же, шар тяжелее: 10 кг вместо 5.
+# STRIKE="высота,направление,сдвиг" (м, градусы, м) или STRIKE=default[,направление] — середина ширины башни на 1,4 м, направление 0, в переигровке — соседняя грань. JIT="dx,dz,dугол" — сдвиг прицела прогона.
 # Направление — куда летит шар: 0 — в сторону +y, 90 — +x, 180 — −y, 270 — −x. Сдвиг — вправо по ходу шара от вертикальной оси x = y = 0.
 # Дальше — описание движка 05.
 # Выпуск 05: один движок на три бедствия (этап 2 прототипа, 24.12.2026). Старые shake_table.py и impact.py не меняются.
@@ -16,7 +16,7 @@ from mathutils import Vector, Matrix
 E = os.environ; OUT = os.path.abspath(sys.argv[sys.argv.index('--') + 1])
 P = dict(fps=60, substeps=20, iters=60, stick=0.03, density=500.0, roof_mass=8.0, thr=0.15, thr_m=0.01, fail=0.75,
          freq=2.0, level_s=6.0, ramp_s=0.5, pga_step=0.1, levels=30,
-         ball_r=0.35, ball_m=5.0, rope=6.0, ball_z=1.0, ball_dv=0.12,
+         ball_r=0.35, ball_m=10.0, rope=6.0, ball_z=1.0, ball_dv=0.12,
          rock_r=0.175, rock_m=3.0, rock_off=0.08, rock_dv=0.21, after=3.0, touch_mm=2.0, free_mm=3.0, apart_mm=1.0, jam_deg=15.0, roof_deg=2.0, free_max=60.0, free_step=1.0)
 for k in P:
     if 'P_' + k in E: P[k] = type(P[k])(float(E['P_' + k]))
@@ -29,7 +29,8 @@ order = sorted(range(len(spec['nodes'])), key=lambda i: tuple(round(v, 4) for v 
 new = {o: k for k, o in enumerate(order)}
 SK = E.get('STRIKE'); JIT = [float(v) for v in E.get('JIT', '0,0,0').split(',')]
 if SK: DIS = 'ball'; QUAKE = False
-ST = [1.2, 0.0, None] if SK == 'default' else [float(v) for v in SK.split(',')] if SK else None
+DEF = bool(SK) and SK.split(',')[0] == 'default'
+ST = [1.4, float((SK.split(',') + ['0'])[1]), None] if DEF else [float(v) for v in SK.split(',')] if SK else None
 NODES = [spec['nodes'][i] for i in order]; MEM = sorted(tuple(sorted((new[i], new[j]))) for i, j in spec['members'])
 ROOF = sorted(new[i] for i in spec['roof'])
 
@@ -257,5 +258,5 @@ else:
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 if QUAKE: sv = res[0]['fail_level'] - 1 if res[0]['fail_t'] is not None else P['levels']
 else: sv = next((r['level'] - 1 for r in res if r['fail_t'] is not None), LEVELS[-1] if LEVELS else 0)
-json.dump(dict(name=spec['name'], disaster=DIS, hit=HIT, strike=ST, default=SK == 'default', jit=JIT, survived=sv, fix=FIX, all_touched=all(r['touch'] for r in res), params=P, levels=res), open(OUT, 'w', encoding='utf-8'), indent=1)
+json.dump(dict(name=spec['name'], disaster=DIS, hit=HIT, strike=ST, default=DEF, jit=JIT, survived=sv, fix=FIX, all_touched=all(r['touch'] for r in res), params=P, levels=res), open(OUT, 'w', encoding='utf-8'), indent=1)
 print('RES', os.path.basename(OUT), 'держит', sv, 'касание везде' if all(r['touch'] for r in res) else 'КАСАНИЯ НЕТ', 'сек', round(sum(r['sec'] for r in res)))
