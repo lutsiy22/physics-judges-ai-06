@@ -73,3 +73,18 @@ Four of our own test towers and two strong towers from an episode that is not ou
 | `engine/reference/textbook.json` | `4ac62b8b67a110f6ccb9d37db52803572bb178915640c144145dda9e8c611778` |
 
 Line-up and reference tower: unchanged.
+
+## Draw — 2026-12-29 12:50 UTC
+
+Bitcoin block **982162**, block time 2026-12-29 11:43 UTC, 6 confirmations when the draw was made. Hash, the same in two block explorers:
+
+`00000000000000000000c4fed46420596a53c2f099972cf0d32ce9fe043745fc`
+
+| Quarter-final | | |
+|---|---|---|
+| 1 | Gemini 4 Carbon | Grok 4.7 |
+| 2 | DeepSeek V4.1 | Claude Fable 5.2 |
+| 3 | TEXTBOOK TOWER | GPT-6.3 Astra |
+| 4 | Kimi K3.1 Pro | Qwen4 Max |
+
+The winners of duels 1 and 2 meet in one semi-final, the winners of duels 3 and 4 in the other. Saved in `draw.json`. Check: `python engine/bracket.py 00000000000000000000c4fed46420596a53c2f099972cf0d32ce9fe043745fc`. No strike had been requested from any model when this was written.

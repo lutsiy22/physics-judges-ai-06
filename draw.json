@@ -1,0 +1,14 @@
+{
+ "block": 982162,
+ "hash": "00000000000000000000c4fed46420596a53c2f099972cf0d32ce9fe043745fc",
+ "order": [
+  "gemini",
+  "grok",
+  "deepseek",
+  "claude",
+  "textbook",
+  "gpt",
+  "kimi",
+  "qwen"
+ ]
+}
